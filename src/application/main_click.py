@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok 点击版界面 v1.0.4：只做 TikTok。
+"""TikTok 点击版界面 v1.0.8：只做 TikTok。
 
 只批量下载账号作品：粘贴 TikTok 主页链接点开始直接下，边找
 边下、4 条同时下、下过的自动跳过、失败重试、停止真停。登录
@@ -37,7 +37,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "v1.0.4"
+BUILD_LABEL = "v1.0.8"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -46,12 +46,14 @@ THEMES = {
         "fg": "#E8EAED", "sub": "#B0B3B8", "border": "#4A4D52",
         "button": "#34363B", "button_active": "#41444B",
         "tab": "#2B2C30", "selected": "#3A3D42", "disabled": "#777C84",
+        "log_green": "#4ADE80",
     },
     False: {
         "bg": "#F5F5F5", "surface": "#FFFFFF", "input": "#FFFFFF",
         "fg": "#262626", "sub": "#6B7280", "border": "#D4D4D4",
         "button": "#FFFFFF", "button_active": "#EEEEEE",
         "tab": "#E9E9E9", "selected": "#FFFFFF", "disabled": "#B9C6E4",
+        "log_green": "#15803D",
     },
 }
 
@@ -262,6 +264,10 @@ class GuiConsole:
     转发到窗口日志区；原版需要人输入的地方（极少数，如文件被
     占用时问是否重试）弹出点击对话框。"""
 
+    # 日志里只有统计六行和最后汇总行上绿色，靠这个标记
+    # 认；其他日志一律默认色，不再分紫/棕/灰
+    supports_green_log = True
+
     def __init__(self, core: "ClickCore"):
         self._core = core
 
@@ -299,7 +305,7 @@ class GuiConsole:
         "已有下载记录，跳过背景音乐",
     )
 
-    def _forward(self, args):
+    def _forward(self, args, green: bool = False):
         text = _plain(args)
         lines = []
         for line in text.splitlines():
@@ -312,13 +318,13 @@ class GuiConsole:
                 continue
             lines.append(line)
         if lines:
-            self._core.log("\n".join(lines))
+            self._core.log("\n".join(lines), green=green)
 
     def print(self, *args, **kwargs):
-        self._forward(args)
+        self._forward(args, green=bool(kwargs.get("green")))
 
     def info(self, *args, **kwargs):
-        self._forward(args)
+        self._forward(args, green=bool(kwargs.get("green")))
 
     def warning(self, *args, **kwargs):
         self._forward(args)
@@ -374,9 +380,10 @@ class ClickCore:
 
     # ---------- 与窗口通信 ----------
 
-    def log(self, text: str) -> None:
+    def log(self, text: str, green: bool = False) -> None:
+        kind = "log_green" if green else "log"
         for line in str(text).splitlines() or [""]:
-            self.events.put(("log", f"[{_now()}] {line}"))
+            self.events.put((kind, f"[{_now()}] {line}"))
 
     def _emit(self, kind, payload=None) -> None:
         self.events.put((kind, payload))
@@ -579,8 +586,8 @@ class ClickCore:
                     success = False
                     if not quiet:
                         self.log(f"「{title}」没有完成，看上面提示。")
-                elif not quiet:
-                    self.log(f"「{title}」已完成。")
+                # 成功不报「已完成」废话：下载的最后有绿色
+                # 统计和汇总行，其他操作各页都有结果提示
             except asyncio.CancelledError:
                 success = False
                 self.log(
@@ -1399,6 +1406,7 @@ def run_click(core: ClickCore | None = None) -> None:
             background=[("active", c["button_active"])],
         )
         for text in themed_texts:
+            text.tag_configure("log_green", foreground=c["log_green"])
             text.configure(
                 background=c["input"], foreground=c["fg"],
                 insertbackground=c["fg"], selectbackground=_BLUE,
@@ -1452,7 +1460,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="TikTok下载器点击版 v1.0.4", style="Title.TLabel").pack(
+    ttk.Label(header, text="TikTok下载器点击版 v1.0.8", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")
@@ -2141,13 +2149,19 @@ def run_click(core: ClickCore | None = None) -> None:
     def append_log(line: str) -> None:
         append_logs([line])
 
-    def append_logs(new_lines: list[str]) -> None:
+    def append_logs(new_lines) -> None:
         if not new_lines:
             return
         at_bottom = log_text.yview()[1] > 0.999
         log_text.configure(state="normal")
-        # 一批日志一次写入、一次限行，下载刷日志快时窗口不卡
-        log_text.insert("end", "\n".join(new_lines) + "\n")
+        # 一批日志一次写入、一次限行，下载刷日志快时窗口不卡；
+        # 只有统计六行和汇总行带绿色标记，其他默认色
+        for item in new_lines:
+            line, green = item if isinstance(item, tuple) else (item, False)
+            if green:
+                log_text.insert("end", line + "\n", "log_green")
+            else:
+                log_text.insert("end", line + "\n")
         lines = int(log_text.index("end-1c").split(".")[0])
         if lines > 2000:
             log_text.delete("1.0", f"{lines - 2000}.0")
@@ -2268,8 +2282,8 @@ def run_click(core: ClickCore | None = None) -> None:
         try:
             for _ in range(500):
                 kind, payload = core.events.get_nowait()
-                if kind == "log":
-                    pending_logs.append(payload)
+                if kind in ("log", "log_green"):
+                    pending_logs.append((payload, kind == "log_green"))
                     continue
                 append_logs(pending_logs)
                 pending_logs = []

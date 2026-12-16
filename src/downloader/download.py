@@ -1480,30 +1480,77 @@ class Downloader:
         path.unlink()
         self.log.info(_("{file_name} 文件已删除").format(file_name=path.name))
 
-    def statistics_count(self, count: SimpleNamespace, label: str = ""):
-        # 一句汇总说清整个账号的总数，不再一页报一次
-        def collect(prefix: str) -> list[str]:
-            values = []
-            for text, field in (
-                (_("视频"), f"{prefix}_video"),
-                (_("图集"), f"{prefix}_image"),
-                (_("实况"), f"{prefix}_live"),
-            ):
-                value = len(getattr(count, field, set()))
-                if value:
-                    values.append(f"{text} {value} 个")
-            return values
+    def statistics_count(
+        self,
+        count: SimpleNamespace,
+        label: str = "",
+        elapsed: float | None = None,
+    ):
+        # 跟原版一样的六行统计，整个账号下完报一次总数，
+        # 不再一页报一次；0 个也照样报。六行和最后的汇总行
+        # 是日志里唯一上绿色的，其他日志一律默认色。
+        def number(field: str) -> int:
+            return len(getattr(count, field, set()))
 
-        parts = []
-        if downloaded := collect("downloaded"):
-            parts.append(_("下载了：") + "、".join(downloaded))
-        if skipped := collect("skipped"):
-            parts.append(_("跳过已下载：") + "、".join(skipped))
-        if failed := collect("failed"):
-            parts.append(_("没下成：") + "、".join(failed))
-        self.log.info(
-            label + ("；".join(parts) if parts else _("没有需要下载的作品"))
-        )
+        for text in (
+            _("下载视频作品 {count} 个").format(
+                count=number("downloaded_video")
+            ),
+            _("跳过视频作品 {count} 个").format(
+                count=number("skipped_video")
+            ),
+            _("下载图集作品 {count} 个").format(
+                count=number("downloaded_image")
+            ),
+            _("跳过图集作品 {count} 个").format(
+                count=number("skipped_image")
+            ),
+            _("下载实况作品 {count} 个").format(
+                count=number("downloaded_live")
+            ),
+            _("跳过实况作品 {count} 个").format(
+                count=number("skipped_live")
+            ),
+        ):
+            self.log.info(text, green=True)
+
+        downloaded = [
+            f"{text} {number(field)} 个"
+            for text, field in (
+                (_("视频"), "downloaded_video"),
+                (_("图集"), "downloaded_image"),
+                (_("实况"), "downloaded_live"),
+            )
+            if number(field)
+        ]
+        if not downloaded:
+            downloaded = [
+                f"{_('视频')} 0 个",
+                f"{_('图集')} 0 个",
+                f"{_('实况')} 0 个",
+            ]
+        prefix = label.strip()
+        summary = (
+            f"{prefix} 共下载了：" if prefix else "共下载了："
+        ) + "、".join(downloaded)
+        failed = [
+            f"{text} {number(field)} 个"
+            for text, field in (
+                (_("视频"), "failed_video"),
+                (_("图集"), "failed_image"),
+                (_("实况"), "failed_live"),
+            )
+            if number(field)
+        ]
+        if failed:
+            summary += "；没下成：" + "、".join(failed)
+        if elapsed is not None:
+            seconds = int(elapsed)
+            if seconds >= 60:
+                summary += f"。用时 {seconds // 60} 分 {seconds % 60} 秒"
+            else:
+                summary += f"。用时 {seconds} 秒"
+        self.log.info(summary, green=True)
 
     def _record_response(
         self,

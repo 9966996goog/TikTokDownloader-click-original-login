@@ -51,8 +51,14 @@ class LoggerManager(BaseLogger):
         self.log.setLevel(INFO_LEVEL)
 
     def info(self, text: str, output=True, **kwargs):
+        # green 只给窗口日志用（统计六行和汇总行上绿色）；
+        # 命令窗口的控制台不认这个参数，别传过去
+        green = kwargs.pop("green", False)
         if output:
-            self.console.print(text, style=INFO, **kwargs)
+            if green and getattr(self.console, "supports_green_log", False):
+                self.console.print(text, style=INFO, green=True, **kwargs)
+            else:
+                self.console.print(text, style=INFO, **kwargs)
         self.log.info(text.strip())
 
     def warning(self, text: str, output=True, **kwargs):

@@ -217,6 +217,6 @@ def test_test_proxy_job_saves_and_reports(monkeypatch):
         )
         assert FakeLinks.last_proxy == "http://127.0.0.1:7897"
         assert any("代理通了" in line for line in logs)
-        assert main_click.BUILD_LABEL == "v1.0.4"
+        assert main_click.BUILD_LABEL == "v1.0.8"
     finally:
         core.shutdown()

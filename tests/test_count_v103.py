@@ -89,8 +89,14 @@ def test_multi_page_counts_merge_into_one_total(monkeypatch):
     result = asyncio.run(engine.deal_account_detail(1, sec_user_id="sec"))
 
     assert len(result.downloaded_video) == 16
-    summaries = [line for line in engine.logger.lines if "下载了" in line]
-    assert summaries == [f"主播 Twitch.tvari_n3ko 下载了：{_('视频')} 16 个"]
+    summaries = [line for line in engine.logger.lines if "共下载了" in line]
+    assert summaries == [
+        f"主播 Twitch.tvari_n3ko 共下载了：{_('视频')} 16 个。用时 0 秒"
+    ]
+    # 原版六行统计只报一次总数，不报每页数字
+    assert "下载视频作品 16 个" in engine.logger.lines
+    assert "跳过视频作品 0 个" in engine.logger.lines
+    assert "下载图集作品 0 个" in engine.logger.lines
     assert announces == [True, False]
 
 
@@ -104,7 +110,7 @@ def test_download_all_reports_each_and_grand_total():
     async def fake_deal(index, sec_user_id, **kwargs):
         result = results[sec_user_id]
         engine.downloader.statistics_count(
-            result, label=f"主播 {result.author_name} "
+            result, label=f"主播 {result.author_name}"
         )
         return result
 
@@ -112,16 +118,17 @@ def test_download_all_reports_each_and_grand_total():
     asyncio.run(engine.account_detail_handle(["sec-a", "sec-b"]))
 
     lines = engine.logger.lines
-    assert f"主播 甲 下载了：{_('视频')} 2 个；跳过已下载：{_('视频')} 1 个" in lines
-    assert f"主播 乙 下载了：{_('视频')} 1 个；没下成：{_('视频')} 1 个" in lines
-    assert (
-        f"全部账号一共下载了：{_('视频')} 3 个；跳过已下载：{_('视频')} 1 个；"
-        f"没下成：{_('视频')} 1 个" in lines
-    )
+    assert f"主播 甲 共下载了：{_('视频')} 2 个" in lines
+    assert f"主播 乙 共下载了：{_('视频')} 1 个；没下成：{_('视频')} 1 个" in lines
+    # 全部总计：六行统计 + 汇总行，用时带在汇总行后面
+    assert "下载视频作品 3 个" in lines
+    assert "跳过视频作品 1 个" in lines
     assert any(
-        "程序共处理 2 个账号，成功 2 个，失败 0 个" in line
+        line.startswith(f"全部账号 共下载了：{_('视频')} 3 个；没下成：")
+        and "用时" in line
         for line in lines
     )
+    assert not any("程序共处理" in line for line in lines)
 
 
 def test_single_account_no_duplicate_grand_total():
@@ -132,7 +139,7 @@ def test_single_account_no_duplicate_grand_total():
 
     engine.deal_account_detail = fake_deal
     asyncio.run(engine.account_detail_handle(["sec-a"]))
-    assert not any("全部账号一共" in line for line in engine.logger.lines)
+    assert not any("全部账号 共下载了" in line for line in engine.logger.lines)
 
 
 def test_batch_processing_failed_and_no_per_page_report(tmp_path):
@@ -206,7 +213,7 @@ def test_batch_processing_failed_and_no_per_page_report(tmp_path):
     assert count.skipped_video == {"2"}
     assert count.failed_video == {"3"}
     # 分页批次不报数，汇总由整个账号统一报
-    assert not any("下载了" in line for line in downloader.log.lines)
+    assert not any("下载视频作品" in line for line in downloader.log.lines)
 
 
 def test_info_quiet_suppresses_brief_failure():

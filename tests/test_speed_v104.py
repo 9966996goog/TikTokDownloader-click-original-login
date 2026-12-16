@@ -127,9 +127,16 @@ def test_425_all_skipped_fast_and_count_matches(tmp_path):
     assert database.has_calls == 0
     # 中间页不刷屏报数、不逐条报跳过
     assert downloader.log.lines == []
-    downloader.statistics_count(totals, label="主播 甲 ")
+    downloader.statistics_count(totals, label="主播 甲")
     assert downloader.log.lines == [
-        f"主播 甲 跳过已下载：{_('视频')} 425 个"
+        "下载视频作品 0 个",
+        "跳过视频作品 425 个",
+        "下载图集作品 0 个",
+        "跳过图集作品 0 个",
+        "下载实况作品 0 个",
+        "跳过实况作品 0 个",
+        f"主播 甲 共下载了：{_('视频')} 0 个、{_('图集')} 0 个、"
+        f"{_('实况')} 0 个",
     ]
 
 

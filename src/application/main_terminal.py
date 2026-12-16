@@ -58,23 +58,21 @@ class TikTok:
         )
 
     def _summarize(self, count: SimpleNamespace, totals=None) -> None:
-        # 多个账号时最后再报全部总计；单个账号上面已经报过
-        # 这个账号的总数，不重复报一遍
+        # 多个账号时最后再报全部总计（六行统计+汇总行，绿色）；
+        # 单个账号上面已经报过这个账号的总数，不重复报一遍。
+        # 不再报「程序共处理…成功 1 个」那种看不懂的话。
         if totals is not None and count.success + count.failed > 1:
-            self.downloader.statistics_count(totals, label=_("全部账号一共"))
-        elapsed = time() - count.time
-        self.logger.info(
-            _(
-                "程序共处理 {0} 个账号，成功 {1} 个，失败 {2} 个，"
-                "耗时 {3} 分钟 {4} 秒"
-            ).format(
-                count.success + count.failed,
-                count.success,
-                count.failed,
-                int(elapsed // 60),
-                int(elapsed % 60),
+            self.downloader.statistics_count(
+                totals,
+                label=_("全部账号"),
+                elapsed=time() - count.time,
             )
-        )
+        if count.failed:
+            self.logger.info(
+                _("{count} 个账号没处理成，看上面提示。").format(
+                    count=count.failed
+                )
+            )
 
     async def account_detail_batch_tiktok(self) -> None:
         accounts = self.accounts_tiktok
@@ -158,6 +156,7 @@ class TikTok:
         proxy: str = None,
         **kwargs,
     ):
+        started = time()
         self.logger.info(
             _("开始处理第 {index} 个账号").format(index=index)
             if index
@@ -241,8 +240,10 @@ class TikTok:
             return None
         # 整个账号只报一次总数：每一页的计数已经合并，
         # 不再出现先报 13 个、最后只报最后一页 3 个
-        label = f"主播 {author_name} " if author_name else ""
-        self.downloader.statistics_count(totals, label=label)
+        label = f"主播 {author_name}" if author_name else "主播"
+        self.downloader.statistics_count(
+            totals, label=label, elapsed=time() - started
+        )
         return totals
 
     async def _batch_process_detail(
