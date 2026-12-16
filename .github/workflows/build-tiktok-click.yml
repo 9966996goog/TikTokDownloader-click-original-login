@@ -134,7 +134,7 @@ jobs:
           $titles = [WinList]::TitlesFor($pids)
           Write-Host "窗口标题: $($titles -join ' | ')"
           if ($titles | Where-Object { $_ -match "免责" }) { throw "启动时弹了免责声明" }
-          if (-not ($titles | Where-Object { $_ -match "TikTok下载器点击版 v1.0.1" })) { throw "没看到主窗口" }
+          if (-not ($titles | Where-Object { $_ -match "TikTok下载器点击版 v1.0.2" })) { throw "没看到主窗口" }
           Write-Host "exe 正常打开，自己一个桌面文件夹，没弹免责声明，没抄其他版本"
           Stop-Process -Id $proc.Id -Force
 

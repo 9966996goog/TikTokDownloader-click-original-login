@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok 点击版界面 v1.0.1：只做 TikTok。
+"""TikTok 点击版界面 v1.0.2：只做 TikTok。
 
 只批量下载账号作品：粘贴 TikTok 主页链接点开始直接下，边找
 边下、4 条同时下、下过的自动跳过、失败重试、停止真停。登录
@@ -37,7 +37,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "v1.0.1"
+BUILD_LABEL = "v1.0.2"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -613,6 +613,20 @@ class ClickCore:
     def running(self) -> bool:
         return bool(self._job_task and not self._job_finished.is_set())
 
+    def _resolve_failure_message(self, prefix: str = "") -> str:
+        """解析失败说清真原因，不再一句“检查代理和 Cookie”。"""
+        detail = str(
+            getattr(
+                getattr(self.engine, "links_tiktok", None),
+                "last_message",
+                "",
+            )
+            or ""
+        ).strip()
+        if not detail:
+            detail = "没解析到这个账号。详情在桌面「TikTok下载器点击版」文件夹的「解析诊断.txt」里。"
+        return f"{prefix}{detail}" if prefix else detail
+
     # ---------- 账号作品 ----------
 
     async def job_account_link(self, text: str) -> bool:
@@ -629,14 +643,13 @@ class ClickCore:
         if kind == "unknown":
             self.log("没认出这是账号主页链接，检查一下链接再试。")
             return False
-        links = await self.engine.links_tiktok.run(url, "user")
+        links = await self.engine.links_tiktok.run(
+            url, "user", proxy=self._saved_proxy()
+        )
         if not links:
             # 链接格式没问题，是联网解析没拿到账号：多半是
             # 网络/代理/Cookie 的问题，别让用户去改链接
-            self.log(
-                "链接认出来了，但没解析到这个账号。"
-                "检查一下代理开没开、Cookie 还能不能用，再试一次。"
-            )
+            self.log(self._resolve_failure_message("链接认出来了，但"))
             return False
         # 认出是账号主页就自动存进保存账号列表，再开始下载；
         # 下载失败也保留，之后能在保存页一键重试或删掉。
@@ -724,10 +737,7 @@ class ClickCore:
             return False
         sec_user_id = await self.engine.check_sec_user_id(clean_url, True)
         if not sec_user_id:
-            self.log(
-                "没解析到这个保存账号。检查一下代理开没开、"
-                "Cookie 还能不能用，再试一次。"
-            )
+            self.log(self._resolve_failure_message())
             return False
         await self.engine.deal_account_detail(
             1,
@@ -809,11 +819,12 @@ class ClickCore:
             return False
         # 跟下载时一样先认清是不是账号主页：作品链接不能存
         # 进账号列表，短链也统一成主页链接免得重复存
-        links = await self.engine.links_tiktok.run(url, "user")
+        links = await self.engine.links_tiktok.run(
+            url, "user", proxy=self._saved_proxy()
+        )
         if not links:
-            message = (
-                "链接认出来了，但没解析到这个账号，没有保存。"
-                "检查一下代理开没开、Cookie 还能不能用，再试一次。"
+            message = self._resolve_failure_message(
+                "链接认出来了，但没有保存："
             )
             self.log(message)
             self.feedback("saved", message)
@@ -1094,6 +1105,25 @@ class ClickCore:
         self.log(message)
         self.feedback("settings", message)
         return True
+
+    async def job_test_proxy(
+        self, device_id: str = "", proxy: str = ""
+    ) -> bool:
+        """真连一次 TikTok 测代理；先保存框里填的，再测保存的。"""
+        if not await self.job_save_login_extra(device_id, proxy):
+            return False
+        saved_proxy = self._saved_proxy()
+        links = getattr(self.engine, "links_tiktok", None)
+        tester = getattr(links, "test_proxy", None)
+        if tester is None:
+            message = "这个版本没有测试代理功能，更新后再试。"
+            self.log(message)
+            self.feedback("settings", message)
+            return False
+        ok, message = await tester(saved_proxy)
+        self.log(message)
+        self.feedback("settings", message)
+        return bool(ok)
 
     async def job_set_dark_mode(self, enabled: bool) -> bool:
         data = self.app.settings.read()
@@ -1419,7 +1449,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="TikTok下载器点击版 v1.0.1", style="Title.TLabel").pack(
+    ttk.Label(header, text="TikTok下载器点击版 v1.0.2", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")
@@ -1772,6 +1802,8 @@ def run_click(core: ClickCore | None = None) -> None:
     ).pack(side="left", padx=(6, 0))
     btn_save_extra = ttk.Button(proxy_row, text="保存 device_id 和代理")
     btn_save_extra.pack(side="left", padx=(8, 0))
+    btn_test_proxy = ttk.Button(proxy_row, text="测试代理")
+    btn_test_proxy.pack(side="left", padx=(6, 0))
     ttk.Label(
         page_set,
         text="代理填你开的代理软件地址，如 http://127.0.0.1:7897；系统代理能读到会自动填好。",
@@ -1790,7 +1822,17 @@ def run_click(core: ClickCore | None = None) -> None:
             messagebox.showwarning("暂时不能保存", error, parent=root)
 
     btn_save_extra.configure(command=save_extra)
-    busy_widgets.append(btn_save_extra)
+
+    def test_proxy() -> None:
+        ok, error = core.submit(
+            "测试代理",
+            lambda: core.job_test_proxy(device_var.get(), proxy_var.get()),
+        )
+        if not ok:
+            messagebox.showwarning("暂时不能测试", error, parent=root)
+
+    btn_test_proxy.configure(command=test_proxy)
+    busy_widgets.extend([btn_save_extra, btn_test_proxy])
     add_context_menu(device_entry, paste=lambda: paste_into(device_entry))
     add_context_menu(proxy_entry, paste=lambda: paste_into(proxy_entry))
 

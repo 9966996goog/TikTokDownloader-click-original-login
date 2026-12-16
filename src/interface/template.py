@@ -89,7 +89,9 @@ class API:
         self.tiktok_params: "TikTokParams" = params.tiktok_params
         self.console = params.console
         self.api = ""
-        self.proxy = proxy
+        # 接口统一显式使用用户保存的代理；调用方没传时
+        # 也不能靠内部客户端碰运气，更不能悄悄变直连
+        self.proxy = proxy or getattr(params, "proxy_tiktok", None)
         self.max_retry = params.max_retry
         self.timeout = params.timeout
         self.cookie = cookie

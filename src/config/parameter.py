@@ -4,9 +4,6 @@ from time import localtime, strftime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Type
 
-from curl_cffi.requests import get
-from curl_cffi.requests.exceptions import RequestException, Timeout
-
 from ..custom import (
     BLANK_PREVIEW,
     DATA_HEADERS_TIKTOK,
@@ -436,44 +433,25 @@ class Parameter:
         remark="TikTok",
         enable=True,
     ) -> str | None:
-        if enable and proxy:
-            # 暂时兼容旧版配置；未来将会移除
-            if isinstance(proxy, dict):
-                self.console.warning(
-                    _("{remark}代理参数应为字符串格式，未来不再支持字典格式").format(
-                        remark=remark
-                    )
+        """只整理代理地址，绝不因一次测试失败就悄悄改直连。
+
+        以前这里先拿代理请求 explore，超时/异常就返回 None，
+        后面解析、接口全变直连还不告诉用户。浏览器走梯子
+        正常、程序却解析不到账号，就是这么来的。现在用户
+        填了什么代理就一直用什么；真不通时由解析/测试代理
+        明说“代理没走通”，不擅自换成直连。
+        """
+        if not enable or not proxy:
+            return None
+        if isinstance(proxy, dict):
+            self.console.warning(
+                _("{remark}代理参数应为字符串格式，未来不再支持字典格式").format(
+                    remark=remark
                 )
-                if not (proxy := proxy.get("https://")):
-                    return None
-            try:
-                response = get(
-                    url,
-                    timeout=TIMEOUT,
-                    impersonate=IMPERSONATE,
-                    allow_redirects=True,
-                    proxy=proxy,
-                )
-                response.raise_for_status()
-                self.logger.info(
-                    _("{remark}代理测试成功").format(remark=remark)
-                )
-                return proxy
-            except Timeout:
-                self.logger.warning(
-                    _("{remark}代理测试超时，检查代理开没开、地址对不对").format(
-                        remark=remark
-                    )
-                )
-                return None
-            except (RequestException,) as e:
-                self.logger.warning(
-                    _("{remark}代理测试失败，检查代理开没开、地址对不对").format(
-                        remark=remark
-                    ),
-                )
-                return None
-        return None
+            )
+            proxy = proxy.get("https://") or proxy.get("http://") or ""
+        proxy = str(proxy or "").strip()
+        return proxy or None
 
     def __check_max_size(self, max_size: int) -> int:
         max_size = max(max_size, 0)

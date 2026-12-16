@@ -111,7 +111,9 @@ class TikTok:
         self._summarize(count)
 
     async def check_sec_user_id(self, url: str, tiktok: bool = True) -> str:
-        links = await self.links_tiktok.run(url, "user")
+        links = await self.links_tiktok.run(
+            url, "user", proxy=getattr(self.parameter, "proxy_tiktok", None)
+        )
         return links[0] if links else ""
 
     async def get_user_info_data(
@@ -125,7 +127,7 @@ class TikTok:
         return await InfoTikTok(
             self.parameter,
             cookie,
-            proxy,
+            proxy or getattr(self.parameter, "proxy_tiktok", None),
             unique_id,
             sec_user_id,
         ).run()
@@ -160,7 +162,7 @@ class TikTok:
         account = AccountTikTok(
             self.parameter,
             cookie,
-            proxy,
+            proxy or getattr(self.parameter, "proxy_tiktok", None),
             sec_user_id,
             tab or "post",
             earliest,

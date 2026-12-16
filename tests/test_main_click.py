@@ -25,13 +25,23 @@ from src.link.extractor import ExtractorTikTok
 
 
 class FakeLinks:
-    async def run(self, url, type_="user"):
+    last_proxy = None
+    last_message = ""
+
+    async def run(self, url, type_="user", proxy=None):
+        FakeLinks.last_proxy = proxy
         if type_ != "user":
             return []
         match = re.search(r"tiktok\.com/@([A-Za-z0-9_.-]+)", url)
         if match:
             return [f"sec-{match.group(1)}"]
         return ["sec-short"] if "vt.tiktok.com" in url else []
+
+    async def test_proxy(self, proxy=None):
+        FakeLinks.last_proxy = proxy
+        if proxy:
+            return True, "代理通了：程序能通过代理连上 TikTok。"
+        return False, "连不上 TikTok：现在没填代理，是直连。填好代理地址再试。"
 
 
 class FakeEngine:
@@ -567,7 +577,7 @@ def test_no_disclaimer_and_dark_mode(monkeypatch, tmp_path):
     main_click.save_dark_mode(False, path)
     assert main_click.load_dark_mode(path) is False
     assert main_click.window_size(1920, 1080) == (820, 680)
-    assert main_click.BUILD_LABEL == "v1.0.1"
+    assert main_click.BUILD_LABEL == "v1.0.2"
 
 
 def test_streaming_first_page_downloads_before_fetch_done(monkeypatch):
