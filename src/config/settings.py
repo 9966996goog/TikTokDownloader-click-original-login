@@ -1,0 +1,241 @@
+from copy import deepcopy
+from datetime import datetime
+from json import dump, loads
+from platform import system
+from shutil import copy2, move
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+from ..custom import IMPERSONATE
+from ..translation import _
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ..tools import ColorfulConsole
+
+__all__ = ["Settings"]
+
+
+class Settings:
+    encode = "UTF-8-SIG" if system() == "Windows" else "UTF-8"
+    default = {
+        "accounts_urls_tiktok": [
+            {
+                "mark": "",
+                "url": "",
+                "tab": "",
+                "earliest": "",
+                "latest": "",
+                "enable": True,
+            },
+        ],
+        "root": "",
+        "folder_name": "Download",
+        "name_format": "create_time type nickname desc",
+        "desc_length": 64,
+        "name_length": 128,
+        "date_format": "%Y-%m-%d %H:%M:%S",
+        "split": "-",
+        "folder_mode": False,
+        "music": False,
+        # 自定义下载规则（可在主菜单“下载规则设置”里用大白话修改）：
+        # album_threshold：图片作品的图片数达到该值时，单独建作品
+        # 文件夹并把背景音乐一起下载（1 表示单张图片也这样处理）
+        "album_threshold": 2,
+        # live_folder_music：实况作品是否单独建文件夹并下载背景音乐
+        "live_folder_music": True,
+        # video_root_mode：纯视频作品是否直接放根目录且不下载背景音乐
+        "video_root_mode": True,
+        # 作品文件夹的名字里包含哪些内容（同样可在“下载规则设置”里改）：
+        # 日期、作品类型（图集/实况/视频）、作品标题、作品唯一 ID；
+        # 标题默认不放，文件夹名太长会在 Windows 上触发路径过长报错
+        "folder_show_date": True,
+        "folder_show_type": True,
+        "folder_show_title": False,
+        "folder_show_id": False,
+        "file_show_date": True,
+        "file_show_type": True,
+        "file_show_author": True,
+        "file_show_title": True,
+        "file_show_id": False,
+        "truncate": 50,
+        "storage_format": "",
+        "cookie_tiktok": "",
+        "dynamic_cover": False,
+        "static_cover": False,
+        "proxy_tiktok": "",
+        "twc_tiktok": "",
+        "download": True,
+        "max_size": 0,
+        "chunk": 1024 * 1024 * 2,  # 每次从服务器接收的数据块大小
+        "timeout": 10,
+        "max_retry": 5,  # 重试最大次数
+        "max_pages": 0,
+        "run_command": "",
+        "ffmpeg": "",
+        "original_quality": False,
+        "dark_mode": True,
+        "browser_info_tiktok": {
+            "impersonate": IMPERSONATE,
+            "app_language": "zh-Hans",
+            "browser_language": "zh-CN",
+            "browser_name": "Mozilla",
+            "browser_platform": "MacIntel",
+            "browser_version": "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+            "language": "zh-Hans",
+            "os": "mac",
+            "priority_region": "US",
+            "region": "US",
+            "tz_name": "Asia/Shanghai",
+            "webcast_language": "zh-Hans",
+            "device_id": "",
+        },
+    }  # 默认配置
+    rename_params = (
+        (
+            "default_mode",
+            "run_command",
+            "",
+        ),
+        (
+            "original_cover",
+            "static_cover",
+            False,
+        ),
+    )  # 兼容旧版本配置文件
+
+    def __init__(self, root: "Path", console: "ColorfulConsole"):
+        self.root = root
+        self.file = "settings.json"
+        self.path = root.joinpath(self.file)  # 配置文件
+        self.console = console
+        # 设置文件读不懂时置位：之后第一次写入前先把原文件
+        # 完整备份，绝不拿默认空配置直接覆盖用户原来的设置
+        self._unreadable = False
+
+    def __create(self) -> dict:
+        """创建默认配置文件"""
+        data = deepcopy(self.default)
+        with self.path.open("w", encoding=self.encode) as f:
+            dump(data, f, indent=4, ensure_ascii=False)
+        self.console.info(
+            _(
+                "创建默认配置文件 settings.json 成功！\n"
+                "请参考项目文档的快速入门部分，设置 Cookie 后重新运行程序！\n"
+                "建议根据实际使用需求修改配置文件 settings.json！\n"
+            ),
+        )
+        return data
+
+    @staticmethod
+    def _decode(raw: bytes) -> str | None:
+        """和诊断/自动找回同一套编码兜底：utf-8-sig → gb18030
+        → utf-16。用户手改过或旧工具写出的 GBK 设置，诊断能
+        读到 Cookie，引擎也必须能读到，不能两边说法不一致。"""
+        for encoding in ("utf-8-sig", "gb18030", "utf-16"):
+            try:
+                return raw.decode(encoding)
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return None
+
+    def read(self) -> dict:
+        """读取配置文件，如果没有配置文件，则生成配置文件"""
+        self.compatible()
+        if not self.path.exists():
+            return self.__create()  # 生成的默认配置文件必须设置 cookie 才可以正常运行
+        try:
+            text = self._decode(self.path.read_bytes())
+            data = loads(text) if text is not None else None
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict):
+            self._unreadable = True
+            self.console.error(
+                _(
+                    "配置文件 settings.json 读不懂，先按默认设置运行；"
+                    "原文件不会被直接覆盖，保存新设置前会先备份。"
+                ),
+            )
+            # 深拷贝：调用方改返回值不能污染类上的默认配置
+            return deepcopy(self.default)
+        self._unreadable = False
+        return self.__check(data)
+
+    def __check(self, data: dict) -> dict:
+        data = self.__compatible_with_old_settings(data)
+        update = False
+        for key in ["browser_info_tiktok"]:
+            if "User-Agent" in data.get(key, {}):
+                del data[key]
+        for i, j in self.default.items():
+            if i not in data:
+                data[i] = deepcopy(j)
+                update = True
+                self.console.info(
+                    _("配置文件 settings.json 缺少参数 {i}，已自动添加该参数！").format(
+                        i=i
+                    ),
+                )
+        if update:
+            self.update(data)
+        return data
+
+    def update(self, settings: dict | SimpleNamespace):
+        """更新配置文件"""
+        if self._unreadable and self.path.exists():
+            # 原设置读不懂：写新设置前先完整备份原文件，
+            # 用户原来的 Cookie 等内容还能从备份里找回来
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = self.path.with_name(
+                f"settings.json.读不懂备份-{stamp}"
+            )
+            counter = 1
+            while backup.exists():
+                counter += 1
+                backup = self.path.with_name(
+                    f"settings.json.读不懂备份-{stamp}-{counter}"
+                )
+            try:
+                copy2(self.path, backup)
+            except OSError:
+                pass
+            self._unreadable = False
+        with self.path.open("w", encoding=self.encode) as f:
+            dump(
+                settings if isinstance(settings, dict) else vars(settings),
+                f,
+                indent=4,
+                ensure_ascii=False,
+            )
+        self.console.info(
+            _("保存配置成功！"),
+        )
+
+    def __compatible_with_old_settings(
+        self,
+        data: dict,
+    ) -> dict:
+        """兼容旧版本配置文件"""
+        for old, new_, default in self.rename_params:
+            if old in data:
+                self.console.info(
+                    _(
+                        "配置文件 {old} 参数已变更为 {new} 参数，请注意修改配置文件！"
+                    ).format(old=old, new=new_),
+                )
+                data[new_] = data.get(
+                    new_,
+                    data.get(
+                        old,
+                        default,
+                    ),
+                )
+        return data
+
+    def compatible(self):
+        if (
+            old := self.root.parent.joinpath(self.file)
+        ).exists() and not self.path.exists():
+            move(old, self.path)

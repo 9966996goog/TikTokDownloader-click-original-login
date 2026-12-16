@@ -1,0 +1,144 @@
+name: 打包 TikTok下载器点击版
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: 签出存储库
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: 跑测试
+        run: python -m pytest tests/ -q
+
+      - name: 抖音残留检查
+        shell: pwsh
+        run: |
+          $hits = Get-ChildItem -Recurse -Include *.py src, click_main.py |
+            Select-String -Pattern "douyin|抖音" -CaseSensitive:$false
+          if ($hits) { $hits; throw "还有抖音残留" }
+          Write-Host "抖音残留：无"
+
+      - name: 打包单文件 exe
+        shell: pwsh
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --noupx
+          --name "TikTok下载器点击版"
+          --icon "static/images/DouK-Downloader.ico"
+          --add-data "locale;locale"
+          --add-data "static;static"
+          --collect-all curl_cffi
+          --exclude-module fastapi
+          --exclude-module uvicorn
+          --exclude-module starlette
+          --exclude-module matplotlib
+          --exclude-module numpy
+          --exclude-module pandas
+          --exclude-module PIL
+          --exclude-module pytest
+          click_main.py
+
+      - name: 核对 exe
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/TikTok下载器点击版.exe"
+          Write-Host "字节数: $($exe.Length)"
+          $bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
+          if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "不是 PE 文件" }
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          $magic = [BitConverter]::ToUInt16($bytes, $peOffset + 24)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+          Write-Host "machine=$machine magic=$magic subsystem=$subsystem"
+          if ($machine -ne 0x8664) { throw "不是 x64" }
+          if ($magic -ne 0x20B) { throw "不是 PE32+" }
+          if ($subsystem -ne 2) { throw "不是 GUI 子系统" }
+
+      - name: 冒烟测试双击能打开
+        shell: pwsh
+        run: |
+          $desktop = [Environment]::GetFolderPath("Desktop")
+          $homeDir = Join-Path $desktop "TikTok下载器点击版"
+          $otherDir = Join-Path $desktop "TikTok下载器"
+          if (Test-Path $homeDir) { Remove-Item $homeDir -Recurse -Force }
+          if (Test-Path $otherDir) { Remove-Item $otherDir -Recurse -Force }
+          # 预置另一个版本的文件夹：本程序不许抄、不许动它
+          New-Item -ItemType Directory -Force (Join-Path $otherDir "Volume") | Out-Null
+          '{"cookie_tiktok": "sessionid_ss=other-version-secret"}' | Set-Content (Join-Path $otherDir "Volume/settings.json") -Encoding UTF8
+          $downloadDir = Join-Path $env:USERPROFILE "Downloads"
+          New-Item -ItemType Directory -Force $downloadDir | Out-Null
+          $exeInDownloads = Join-Path $downloadDir "TikTok下载器点击版.exe"
+          Copy-Item "dist/TikTok下载器点击版.exe" $exeInDownloads -Force
+          $proc = Start-Process -FilePath $exeInDownloads -PassThru
+          Start-Sleep -Seconds 12
+          if ($proc.HasExited) {
+            $log = Join-Path $downloadDir "TikTok下载器-出错日志.txt"
+            if (Test-Path $log) { Get-Content $log }
+            throw "exe 启动后自己退出了，退出码 $($proc.ExitCode)"
+          }
+          if (Test-Path (Join-Path $downloadDir "Volume")) { throw "exe 旁边不该有 Volume" }
+          $settings = Join-Path $homeDir "Volume/settings.json"
+          if (-not (Test-Path $settings)) { throw "桌面「TikTok下载器点击版」里没有设置文件" }
+          $settingsText = Get-Content $settings -Raw
+          if ($settingsText -match "other-version-secret") { throw "抄了另一个版本的 Cookie" }
+          if ($settingsText -notmatch "accounts_urls_tiktok") { throw "设置里没有 TikTok 保存账号项" }
+          $otherText = Get-Content (Join-Path $otherDir "Volume/settings.json") -Raw
+          if ($otherText -notmatch "other-version-secret") { throw "另一个版本的文件被动过了" }
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class WinList {
+            public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+            public static List<string> TitlesFor(HashSet<uint> pids) {
+              var titles = new List<string>();
+              EnumWindows((hWnd, lParam) => {
+                uint pid; GetWindowThreadProcessId(hWnd, out pid);
+                if (pids.Contains(pid) && IsWindowVisible(hWnd)) {
+                  var sb = new StringBuilder(512);
+                  GetWindowText(hWnd, sb, sb.Capacity);
+                  if (sb.Length > 0) titles.Add(sb.ToString());
+                }
+                return true;
+              }, IntPtr.Zero);
+              return titles;
+            }
+          }
+          "@
+          $pids = [System.Collections.Generic.HashSet[uint32]]::new()
+          Get-Process -Name "TikTok下载器点击版" | ForEach-Object { [void]$pids.Add([uint32]$_.Id) }
+          $titles = [WinList]::TitlesFor($pids)
+          Write-Host "窗口标题: $($titles -join ' | ')"
+          if ($titles | Where-Object { $_ -match "免责" }) { throw "启动时弹了免责声明" }
+          if (-not ($titles | Where-Object { $_ -match "TikTok下载器点击版 v1.0.0" })) { throw "没看到主窗口" }
+          Write-Host "exe 正常打开，自己一个桌面文件夹，没弹免责声明，没抄其他版本"
+          Stop-Process -Id $proc.Id -Force
+
+      - name: 上传 exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-click-exe
+          path: dist/TikTok下载器点击版.exe
+          if-no-files-found: error
