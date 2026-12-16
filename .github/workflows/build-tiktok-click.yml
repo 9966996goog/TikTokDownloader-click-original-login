@@ -31,8 +31,10 @@ jobs:
       - name: 抖音残留检查
         shell: pwsh
         run: |
+          # 上游签名实现的署名链接里有原项目名，不算功能残留
           $hits = Get-ChildItem -Recurse -Include *.py src, click_main.py |
-            Select-String -Pattern "douyin|抖音" -CaseSensitive:$false
+            Select-String -Pattern "douyin|抖音" -CaseSensitive:$false |
+            Where-Object { $_.Line -notmatch "Evil0ctal" }
           if ($hits) { $hits; throw "还有抖音残留" }
           Write-Host "抖音残留：无"
 
