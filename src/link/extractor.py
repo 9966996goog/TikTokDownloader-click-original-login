@@ -171,6 +171,7 @@ class ExtractorTikTok:
                 self._cookie_text(),
                 proxy,
                 unique_id=user,
+                quiet=True,
             ).run()
         except Exception as error:  # 接口失败不能盖掉主页诊断
             return "", f"{type(error).__name__}: {error}"

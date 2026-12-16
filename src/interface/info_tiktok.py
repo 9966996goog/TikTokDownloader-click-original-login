@@ -15,10 +15,14 @@ class InfoTikTok(APITikTok):
         proxy: str | None = None,
         unique_id: Union[str] = "",
         sec_user_id: Union[str] = "",
+        quiet: bool = False,
         *args,
         **kwargs,
     ):
         super().__init__(params, cookie, proxy, *args, **kwargs)
+        # 只是补昵称/兜底查账号时用：拿不到不影响下载，
+        # 不要报“获取账号简略失败”吓用户
+        self.quiet = quiet
         self.api = f"{self.domain}api/user/detail/"
         self.unique_id = unique_id
         self.sec_user_id = sec_user_id
@@ -51,7 +55,7 @@ class InfoTikTok(APITikTok):
     ):
         if d := data_dict.get("userInfo"):
             self.append_response(d)
-        else:
+        elif not getattr(self, "quiet", False):
             self.log.warning(_("获取{text}失败").format(text=self.text))
 
     def append_response(

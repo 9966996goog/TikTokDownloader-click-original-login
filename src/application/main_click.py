@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok 点击版界面 v1.0.2：只做 TikTok。
+"""TikTok 点击版界面 v1.0.3：只做 TikTok。
 
 只批量下载账号作品：粘贴 TikTok 主页链接点开始直接下，边找
 边下、4 条同时下、下过的自动跳过、失败重试、停止真停。登录
@@ -37,7 +37,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "v1.0.2"
+BUILD_LABEL = "v1.0.3"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -873,7 +873,7 @@ class ClickCore:
         try:
             info = await asyncio.wait_for(
                 self.engine.get_user_info_data(
-                    True, sec_user_id=sec_user_id
+                    True, sec_user_id=sec_user_id, quiet=True
                 ),
                 timeout=15,
             )
@@ -1449,7 +1449,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="TikTok下载器点击版 v1.0.2", style="Title.TLabel").pack(
+    ttk.Label(header, text="TikTok下载器点击版 v1.0.3", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")

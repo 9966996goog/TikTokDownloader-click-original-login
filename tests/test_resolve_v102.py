@@ -117,7 +117,7 @@ def test_api_fallback_and_diagnostic_has_no_cookie(tmp_path, monkeypatch):
         return "<html>没有账号信息</html>", diagnostic
 
     class FakeInfo:
-        def __init__(self, params, cookie, proxy, unique_id=""):
+        def __init__(self, params, cookie, proxy, unique_id="", sec_user_id="", quiet=False):
             seen["api_cookie"] = cookie
             seen["api_proxy"] = proxy
             seen["api_user"] = unique_id
@@ -217,6 +217,6 @@ def test_test_proxy_job_saves_and_reports(monkeypatch):
         )
         assert FakeLinks.last_proxy == "http://127.0.0.1:7897"
         assert any("代理通了" in line for line in logs)
-        assert main_click.BUILD_LABEL == "v1.0.2"
+        assert main_click.BUILD_LABEL == "v1.0.3"
     finally:
         core.shutdown()

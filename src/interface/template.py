@@ -205,7 +205,7 @@ class API:
             self.check_response(
                 data, data_key, error_text, cursor, has_more, *args, **kwargs
             )
-        else:
+        elif not getattr(self, "quiet", False):
             self.log.warning(_("获取{self_text}数据失败").format(self_text=self.text))
 
     async def run_batch(

@@ -64,7 +64,7 @@ class FakeEngine:
         self.calls.append(("account_saved_all",))
 
     async def get_user_info_data(
-        self, tiktok=True, cookie=None, proxy=None, unique_id="", sec_user_id=""
+        self, tiktok=True, cookie=None, proxy=None, unique_id="", sec_user_id="", quiet=False
     ):
         assert tiktok is True
         if not self.nickname:
@@ -577,7 +577,7 @@ def test_no_disclaimer_and_dark_mode(monkeypatch, tmp_path):
     main_click.save_dark_mode(False, path)
     assert main_click.load_dark_mode(path) is False
     assert main_click.window_size(1920, 1080) == (820, 680)
-    assert main_click.BUILD_LABEL == "v1.0.2"
+    assert main_click.BUILD_LABEL == "v1.0.3"
 
 
 def test_streaming_first_page_downloads_before_fetch_done(monkeypatch):
@@ -608,19 +608,24 @@ def test_streaming_first_page_downloads_before_fetch_done(monkeypatch):
 
     monkeypatch.setattr(main_terminal, "AccountTikTok", FakeAccount)
     engine = main_terminal.TikTok.__new__(main_terminal.TikTok)
-    engine.parameter = SimpleNamespace()
+    engine.parameter = SimpleNamespace(proxy_tiktok=None)
     engine.logger = SimpleNamespace(info=lambda *a, **k: None)
+    from src.downloader.download import Downloader
 
-    async def fake_info(tiktok=True, cookie=None, proxy=None, sec_user_id=""):
-        return {"user": {"nickname": "n", "uniqueId": "u"}}
+    engine.downloader = SimpleNamespace(
+        statistics_count=lambda count, label="": None
+    )
 
     async def fake_batch(chunk, **kwargs):
         events.append(f"download-{chunk[0]['id']}")
+        count = Downloader.new_count()
+        count.downloaded_video.add(chunk[0]["id"])
+        count.author_name = "n"
+        return count
 
-    engine.get_user_info_data = fake_info
     engine._batch_process_detail = fake_batch
 
     result = asyncio.run(engine.deal_account_detail(1, sec_user_id="sec"))
-    assert result is True
+    assert len(result.downloaded_video) == 2
     assert events.index("download-1") < events.index("fetch-done")
     assert "download-2" in events

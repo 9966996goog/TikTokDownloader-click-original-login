@@ -185,27 +185,63 @@ class Downloader:
             expand=True,
         )
 
+    @staticmethod
+    def new_count() -> SimpleNamespace:
+        """一份下载计数：下载/跳过/没下成，按视频/图集/实况分开。
+
+        作品是分页边找边下的，每页一份计数，调用方把一个账号
+        的每一页合并成总数再报，不再一页报一次、最后只剩
+        最后一页的数字。
+        """
+        return SimpleNamespace(
+            downloaded_image=set(),
+            skipped_image=set(),
+            failed_image=set(),
+            downloaded_video=set(),
+            skipped_video=set(),
+            failed_video=set(),
+            downloaded_live=set(),
+            skipped_live=set(),
+            failed_live=set(),
+        )
+
+    @staticmethod
+    def merge_count(target: SimpleNamespace, source) -> SimpleNamespace:
+        if source is None:
+            return target
+        for field in vars(target):
+            getattr(target, field).update(getattr(source, field, set()))
+        return target
+
     async def run(
         self,
         data: Union[list[dict], list[tuple]],
         type_: str,
         tiktok: bool = False,
+        report: bool = True,
+        announce: bool = True,
         **kwargs,
-    ) -> None:
+    ):
         if not self.download or not data:
-            return
-        self.log.info(_("开始下载作品文件"))
+            return self.new_count()
+        if announce:
+            self.log.info(_("开始下载作品文件"))
         match type_:
             case "batch":
-                await self.run_batch(data, tiktok, **kwargs)
+                return await self.run_batch(
+                    data, tiktok, report=report, **kwargs
+                )
             case "detail":
-                await self.run_general(data, tiktok, **kwargs)
+                return await self.run_general(
+                    data, tiktok, report=report, **kwargs
+                )
             case "music":
                 await self.run_music(data, **kwargs)
             case "live":
                 await self.run_live(data, tiktok, **kwargs)
             case _:
                 raise ValueError
+        return self.new_count()
 
     async def run_batch(
         self,
@@ -219,7 +255,8 @@ class Downloader:
         mix_title: str = "",
         collect_id: str = "",
         collect_name: str = "",
-    ) -> None:
+        report: bool = True,
+    ):
         root = self.storage_folder(
             mode,
             *self.data_classification(
@@ -233,25 +270,28 @@ class Downloader:
                 collect_name,
             ),
         )
-        await self.batch_processing(
+        return await self.batch_processing(
             data,
             root,
             tiktok=tiktok,
+            report=report,
         )
 
     async def run_general(
         self,
         data: list[dict],
         tiktok: bool,
+        report: bool = True,
         **kwargs,
-    ) -> None:
+    ):
         # 链接作品（粘贴链接下载）统一走这里，记录来源记为“链接作品”
         self.record_source = _("链接作品")
         root = self.storage_folder(mode="detail")
-        await self.batch_processing(
+        return await self.batch_processing(
             data,
             root,
             tiktok=tiktok,
+            report=report,
         )
 
     async def run_music(
@@ -333,15 +373,10 @@ class Downloader:
             self.user_agent_tiktok,
         )
 
-    async def batch_processing(self, data: list[dict], root: Path, **kwargs):
-        count = SimpleNamespace(
-            downloaded_image=set(),
-            skipped_image=set(),
-            downloaded_video=set(),
-            skipped_video=set(),
-            downloaded_live=set(),
-            skipped_live=set(),
-        )
+    async def batch_processing(
+        self, data: list[dict], root: Path, report: bool = True, **kwargs
+    ):
+        count = self.new_count()
         tasks = []
         used_names = {}
         # 文件夹名 → 作品 ID：本批已分配出去的作品文件夹，
@@ -509,7 +544,32 @@ class Downloader:
             tasks, count, self.general_progress_object(), **kwargs
         )
         await self.__record_completed_works(tasks, work_authors)
-        self.statistics_count(count)
+        # 没下成 = 既没下载成功、也没跳过的作品（提取不到
+        # 下载地址、403、404、网络失败都在里面），按类型记
+        type_sets = {
+            _("视频"): (
+                count.downloaded_video,
+                count.skipped_video,
+                count.failed_video,
+            ),
+            _("图集"): (
+                count.downloaded_image,
+                count.skipped_image,
+                count.failed_image,
+            ),
+            _("实况"): (
+                count.downloaded_live,
+                count.skipped_live,
+                count.failed_live,
+            ),
+        }
+        for item in data:
+            sets = type_sets.get(item.get("type"))
+            if sets and item.get("id") not in sets[0] | sets[1]:
+                sets[2].add(item["id"])
+        if report:
+            self.statistics_count(count)
+        return count
 
     async def __record_completed_works(
         self, tasks: list, work_authors: dict = None
@@ -1370,30 +1430,30 @@ class Downloader:
         path.unlink()
         self.log.info(_("{file_name} 文件已删除").format(file_name=path.name))
 
-    def statistics_count(self, count: SimpleNamespace):
-        # 一句汇总说清，不再六行里一半是 0 刷屏
-        downloaded = []
-        for label, value in (
-            (_("视频"), len(count.downloaded_video)),
-            (_("图集"), len(count.downloaded_image)),
-            (_("实况"), len(count.downloaded_live)),
-        ):
-            if value:
-                downloaded.append(f"{label} {value} 个")
-        skipped = []
-        for label, value in (
-            (_("视频"), len(count.skipped_video)),
-            (_("图集"), len(count.skipped_image)),
-            (_("实况"), len(count.skipped_live)),
-        ):
-            if value:
-                skipped.append(f"{label} {value} 个")
+    def statistics_count(self, count: SimpleNamespace, label: str = ""):
+        # 一句汇总说清整个账号的总数，不再一页报一次
+        def collect(prefix: str) -> list[str]:
+            values = []
+            for text, field in (
+                (_("视频"), f"{prefix}_video"),
+                (_("图集"), f"{prefix}_image"),
+                (_("实况"), f"{prefix}_live"),
+            ):
+                value = len(getattr(count, field, set()))
+                if value:
+                    values.append(f"{text} {value} 个")
+            return values
+
         parts = []
-        if downloaded:
+        if downloaded := collect("downloaded"):
             parts.append(_("下载了：") + "、".join(downloaded))
-        if skipped:
+        if skipped := collect("skipped"):
             parts.append(_("跳过已下载：") + "、".join(skipped))
-        self.log.info("；".join(parts) if parts else _("没有需要下载的作品"))
+        if failed := collect("failed"):
+            parts.append(_("没下成：") + "、".join(failed))
+        self.log.info(
+            label + ("；".join(parts) if parts else _("没有需要下载的作品"))
+        )
 
     def _record_response(
         self,

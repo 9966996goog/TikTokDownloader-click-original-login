@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from ..custom import suspend
 from ..downloader import Downloader
+from ..tools import DownloaderError
 from ..extract import Extractor
 from ..interface import API, AccountTikTok, InfoTikTok
 from ..link import ExtractorTikTok
@@ -56,7 +57,11 @@ class TikTok:
             "nickname" in parameter.name_format,
         )
 
-    def _summarize(self, count: SimpleNamespace) -> None:
+    def _summarize(self, count: SimpleNamespace, totals=None) -> None:
+        # 多个账号时最后再报全部总计；单个账号上面已经报过
+        # 这个账号的总数，不重复报一遍
+        if totals is not None and count.success + count.failed > 1:
+            self.downloader.statistics_count(totals, label=_("全部账号一共"))
         elapsed = time() - count.time
         self.logger.info(
             _(
@@ -77,6 +82,7 @@ class TikTok:
         self.logger.info(
             _("共有 {count} 个账号的作品等待下载").format(count=len(accounts))
         )
+        totals = Downloader.new_count()
         for index, data in enumerate(accounts, start=1):
             sec_user_id = await self.check_sec_user_id(data.url, True)
             if not sec_user_id:
@@ -85,30 +91,35 @@ class TikTok:
                 )
                 count.failed += 1
                 continue
-            if not await self.deal_account_detail(
+            result = await self.deal_account_detail(
                 index,
                 **vars(data),
                 sec_user_id=sec_user_id,
-            ):
+            )
+            if not result:
                 count.failed += 1
                 continue
+            Downloader.merge_count(totals, result)
             count.success += 1
             if index != len(accounts):
                 await suspend(index, self.console)
-        self._summarize(count)
+        self._summarize(count, totals)
 
     async def account_detail_handle(self, links: list[str]) -> None:
         count = SimpleNamespace(time=time(), success=0, failed=0)
+        totals = Downloader.new_count()
         for index, sec_user_id in enumerate(links, start=1):
-            if not await self.deal_account_detail(
+            result = await self.deal_account_detail(
                 index, sec_user_id=sec_user_id
-            ):
+            )
+            if not result:
                 count.failed += 1
                 continue
+            Downloader.merge_count(totals, result)
             count.success += 1
             if index != len(links):
                 await suspend(index, self.console)
-        self._summarize(count)
+        self._summarize(count, totals)
 
     async def check_sec_user_id(self, url: str, tiktok: bool = True) -> str:
         links = await self.links_tiktok.run(
@@ -123,6 +134,7 @@ class TikTok:
         proxy: str = None,
         unique_id: str = "",
         sec_user_id: str = "",
+        quiet: bool = False,
     ):
         return await InfoTikTok(
             self.parameter,
@@ -130,6 +142,7 @@ class TikTok:
             proxy or getattr(self.parameter, "proxy_tiktok", None),
             unique_id,
             sec_user_id,
+            quiet=quiet,
         ).run()
 
     async def deal_account_detail(
@@ -150,15 +163,10 @@ class TikTok:
             if index
             else _("开始处理账号")
         )
-        info = await self.get_user_info_data(
-            True, cookie, proxy, sec_user_id=sec_user_id
-        )
-        if not info:
-            self.logger.info(
-                _(
-                    "{sec_user_id} 获取账号信息失败，请检查 Cookie 登录状态！"
-                ).format(sec_user_id=sec_user_id)
-            )
+        # 不再下载前先查一次账号简略：主播名字作品数据里就有，
+        # 多查一次既拖慢开始（还要等数据接口间隔），查不到还会
+        # 报一句跟下载无关的失败。只有作品数据里认不出主播时，
+        # 才在 _batch_process_detail 里兜底查一次。
         account = AccountTikTok(
             self.parameter,
             cookie,
@@ -173,6 +181,8 @@ class TikTok:
         # 拉下一页和下载这一页同时进行，第一批立刻开下。
         queue: asyncio.Queue = asyncio.Queue()
         seen = 0
+        totals = Downloader.new_count()
+        author_name = ""
 
         async def on_page() -> None:
             nonlocal seen
@@ -183,20 +193,30 @@ class TikTok:
                 await queue.put(list(chunk))
 
         async def consume() -> None:
+            nonlocal author_name
+            first = True
             while True:
                 chunk = await queue.get()
                 if chunk is None:
                     return
-                await self._batch_process_detail(
+                result = await self._batch_process_detail(
                     chunk,
                     tiktok=True,
-                    info=info,
                     mark=mark,
                     user_id=sec_user_id,
                     mode=tab or "post",
                     earliest=account.earliest,
                     latest=account.latest,
+                    announce=first,
+                    cookie=cookie,
+                    proxy=proxy,
                 )
+                first = False
+                if result:
+                    Downloader.merge_count(totals, result)
+                    author_name = author_name or getattr(
+                        result, "author_name", ""
+                    )
 
         consumer = asyncio.create_task(consume())
         try:
@@ -207,8 +227,15 @@ class TikTok:
         await queue.put(None)
         await consumer
         if not seen:
+            self.logger.info(
+                _("这个账号没拿到作品，检查一下代理和 Cookie 再试。")
+            )
             return None
-        return True
+        # 整个账号只报一次总数：每一页的计数已经合并，
+        # 不再出现先报 13 个、最后只报最后一页 3 个
+        label = f"主播 {author_name} " if author_name else ""
+        self.downloader.statistics_count(totals, label=label)
+        return totals
 
     async def _batch_process_detail(
         self,
@@ -220,22 +247,50 @@ class TikTok:
         user_id: str = "",
         earliest: date = None,
         latest: date = None,
+        announce: bool = True,
+        cookie: str = "",
+        proxy: str = None,
     ):
-        id_, name, mark = self.extractor.preprocessing_data(
-            info or data,
-            tiktok,
-            mode,
-            mark,
-            user_id,
-            "",
-            "",
-            "",
-            "",
-        )
+        try:
+            id_, name, mark = self.extractor.preprocessing_data(
+                info or data,
+                tiktok,
+                mode,
+                mark,
+                user_id,
+                "",
+                "",
+                "",
+                "",
+            )
+        except DownloaderError:
+            id_ = name = mark = ""
+        if not all((id_, name, mark)) and not info:
+            # 作品数据里认不出主播（比如这一页全是合拍/转载），
+            # 才兜底查一次账号简略；查不到也不报内部失败
+            info = await self.get_user_info_data(
+                True, cookie, proxy, sec_user_id=user_id, quiet=True
+            )
+            if info:
+                try:
+                    id_, name, mark = self.extractor.preprocessing_data(
+                        info,
+                        tiktok,
+                        mode,
+                        mark,
+                        user_id,
+                        "",
+                        "",
+                        "",
+                        "",
+                    )
+                except DownloaderError:
+                    id_ = name = mark = ""
         if not all((id_, name, mark)):
             self.logger.error(_("提取账号信息发生错误！"))
-            return False
-        self.logger.info(f"主播：{name or mark}")
+            return None
+        if announce:
+            self.logger.info(f"主播：{name or mark}")
         prefix = "UID"
         suffix = _("发布作品")
         old_mark = (
@@ -270,15 +325,17 @@ class TikTok:
             name,
             mark,
         )
-        await self.download_detail_batch(
+        count = await self.download_detail_batch(
             extracted,
             tiktok=tiktok,
             mode=mode,
             mark=mark,
             user_id=id_,
             user_name=name,
+            announce=announce,
         )
-        return True
+        count.author_name = name or mark
+        return count
 
     async def download_detail_batch(
         self,
@@ -289,12 +346,16 @@ class TikTok:
         mark: str = "",
         user_id: str = "",
         user_name: str = "",
+        announce: bool = True,
     ):
         self.downloader.record_source = _("账号作品")
-        await self.downloader.run(
+        # 分页计数不在这里报，整个账号下完合并成总数再报
+        return await self.downloader.run(
             data,
             type_,
             tiktok,
+            report=False,
+            announce=announce,
             mode=mode,
             mark=mark,
             user_id=user_id,
