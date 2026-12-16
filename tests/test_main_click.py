@@ -17,9 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.application import main_click
 from src.application.main_click import (
     ClickCore,
+    classify_link,
     extract_account_url,
     parse_links_text,
 )
+from src.link.extractor import ExtractorTikTok
 
 
 class FakeLinks:
@@ -263,6 +265,99 @@ def test_only_account_download_no_live_mix_txt():
         assert not hasattr(ClickCore, name)
 
 
+def test_classify_link_all_formats():
+    account = ("account", "https://www.tiktok.com/@ari_n3ko")
+    # 用户给的两个真链接：带分享参数的和干净的
+    assert classify_link(
+        "https://www.tiktok.com/@ari_n3ko?_r=1&_t=ZP-9CGloIhulRe"
+    ) == account
+    assert classify_link("https://www.tiktok.com/@ari_n3ko") == account
+    # 其他用户实际会粘的写法
+    assert classify_link(
+        "https://www.tiktok.com/@ari_n3ko?lang=zh-Hans"
+    ) == account
+    assert classify_link("tiktok.com/@ari_n3ko") == account
+    assert classify_link("www.tiktok.com/@ari_n3ko/") == account
+    assert classify_link("https://m.tiktok.com/@ari_n3ko") == account
+    assert classify_link("http://www.tiktok.com/@ari_n3ko/") == account
+    assert classify_link(
+        "看看这个主播 https://www.tiktok.com/@ari_n3ko?_t=abc 好看"
+    ) == account
+    assert classify_link("https://www.tiktok.com/@abc.def_123") == (
+        "account",
+        "https://www.tiktok.com/@abc.def_123",
+    )
+    # 手机分享短链
+    assert classify_link("https://vm.tiktok.com/ZSabc123/") == (
+        "short",
+        "https://vm.tiktok.com/ZSabc123/",
+    )
+    assert classify_link("vt.tiktok.com/ZSabc123") == (
+        "short",
+        "https://vt.tiktok.com/ZSabc123/",
+    )
+    # 作品链接要分清，不能当主页
+    assert classify_link(
+        "https://www.tiktok.com/@ari_n3ko/video/1234567890"
+    ) == ("video", "")
+    assert classify_link("https://www.tiktok.com/@ari_n3ko/photo/123") == (
+        "video",
+        "",
+    )
+    assert extract_account_url(
+        "https://www.tiktok.com/@ari_n3ko/video/1234567890"
+    ) == ""
+    assert classify_link("") == ("empty", "")
+    assert classify_link("https://example.com/@ari_n3ko") == ("unknown", "")
+
+
+def test_extractor_sec_uid_patterns():
+    assert (
+        ExtractorTikTok.extract_sec_uid(
+            '{"verified":false,"secUid":"MS4wLjABAAAAabc"}'
+        )
+        == "MS4wLjABAAAAabc"
+    )
+    assert (
+        ExtractorTikTok.extract_sec_uid('{"secUid":"MS4wLjABAAAAxyz"}')
+        == "MS4wLjABAAAAxyz"
+    )
+    assert ExtractorTikTok.extract_sec_uid("没有") == ""
+
+
+def test_real_homepage_links_enter_download(monkeypatch):
+    # 用户两个真链接都要认出 ari_n3ko 并进入下载流程
+    core, app = make_core(monkeypatch)
+    try:
+        wait_event(core, "ready")
+        for link in (
+            "https://www.tiktok.com/@ari_n3ko?_r=1&_t=ZP-9CGloIhulRe",
+            "https://www.tiktok.com/@ari_n3ko",
+        ):
+            logs = submit_and_wait(
+                core,
+                "账号",
+                lambda link=link: core.job_account_link(link),
+            )
+            assert not any("没认出" in ln for ln in logs)
+        assert ("account_handle", ["sec-ari_n3ko"]) in all_calls()
+        rows = core.list_saved_accounts()
+        assert [r["url"] for r in rows] == [
+            "https://www.tiktok.com/@ari_n3ko"
+        ]
+        # 作品链接明确提示，不是没认出
+        logs = submit_and_wait(
+            core,
+            "账号",
+            lambda: core.job_account_link(
+                "https://www.tiktok.com/@ari_n3ko/video/1234567890"
+            ),
+        )
+        assert any("作品链接，不是主页链接" in ln for ln in logs)
+    finally:
+        core.shutdown()
+
+
 def test_extract_account_url():
     assert (
         extract_account_url("看这个 https://www.tiktok.com/@abc.def?lang=zh 好")
@@ -472,7 +567,7 @@ def test_no_disclaimer_and_dark_mode(monkeypatch, tmp_path):
     main_click.save_dark_mode(False, path)
     assert main_click.load_dark_mode(path) is False
     assert main_click.window_size(1920, 1080) == (820, 680)
-    assert main_click.BUILD_LABEL == "v1.0.0"
+    assert main_click.BUILD_LABEL == "v1.0.1"
 
 
 def test_streaming_first_page_downloads_before_fetch_done(monkeypatch):

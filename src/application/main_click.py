@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok 点击版界面 v1.0.0：只做 TikTok。
+"""TikTok 点击版界面 v1.0.1：只做 TikTok。
 
 只批量下载账号作品：粘贴 TikTok 主页链接点开始直接下，边找
 边下、4 条同时下、下过的自动跳过、失败重试、停止真停。登录
@@ -37,7 +37,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "v1.0.0"
+BUILD_LABEL = "v1.0.1"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -153,21 +153,60 @@ def parse_links_text(text: str) -> str:
     return (text or "").strip()
 
 
-_URL_RE = re.compile(r"https?://[^\s，。；、）)】》\"'<>]+")
-_USER_ID_RE = re.compile(r"tiktok\.com/@([A-Za-z0-9_.\-]+)")
+_USER_ID_RE = re.compile(r"tiktok\.com/@([A-Za-z0-9_.]+)", re.IGNORECASE)
+# 用户实际会粘的全部主页写法：带不带 https、www/m 域名、
+# 带参数、末尾斜杠、整段分享文字里夹着链接。
+_ACCOUNT_LINK_RE = re.compile(
+    r"(?:https?://)?(?:www\.|m\.)?tiktok\.com/@([A-Za-z0-9_.]+)"
+    r"(?:/([^/?#\s，。；、）)】》\"'<>]*))?",
+    re.IGNORECASE,
+)
+_VIDEO_LINK_RE = re.compile(
+    r"(?:https?://)?(?:www\.|m\.)?tiktok\.com/"
+    r"(?:@[A-Za-z0-9_.]+/)?(?:video|photo)/\d+",
+    re.IGNORECASE,
+)
+_SHORT_LINK_RE = re.compile(
+    r"(?:https?://)?(?:vm|vt)\.tiktok\.com/([A-Za-z0-9_-]+)/?",
+    re.IGNORECASE,
+)
+
+
+def classify_link(text: str) -> tuple[str, str]:
+    """认粘贴进来的是什么链接，返回 (种类, 统一后的链接)。
+
+    种类：account 主页 / short 手机分享短链（要联网解析）/
+    video 作品链接 / unknown 认不出 / empty 没填。
+    主页统一成 https://www.tiktok.com/@账号名，参数和末尾
+    斜杠都去掉，存列表和判重都干净。
+    """
+    text = (text or "").strip()
+    if not text:
+        return "empty", ""
+    if _VIDEO_LINK_RE.search(text):
+        return "video", ""
+    match = _ACCOUNT_LINK_RE.search(text)
+    if match:
+        # @用户名后面还跟着别的路径（如 /live）不是主页
+        tail = (match.group(2) or "").strip()
+        if tail:
+            return "unknown", ""
+        user = match.group(1).rstrip(".")
+        if user:
+            return "account", f"https://www.tiktok.com/@{user}"
+    match = _SHORT_LINK_RE.search(text)
+    if match:
+        host = "vm" if "vm.tiktok" in match.group(0).lower() else "vt"
+        return "short", f"https://{host}.tiktok.com/{match.group(1)}/"
+    return "unknown", ""
 
 
 def extract_account_url(text: str) -> str:
-    """从粘贴内容里认出账号主页链接：整段分享文字里把链接
-    抠出来存，免得把一整段话存进设置文件。认不出链接时
-    返回空字符串。"""
-    match = _USER_ID_RE.search(text or "")
-    if match:
-        return f"https://www.tiktok.com/@{match.group(1)}"
-    match = _URL_RE.search(text or "")
-    if not match:
-        return ""
-    return match.group(0).rstrip(".,;:!?。，；：！？、")
+    """从粘贴内容里认出账号主页链接（或手机分享短链）：
+    整段分享文字里把链接抠出来存，免得把一整段话存进
+    设置文件。作品链接和认不出的返回空字符串。"""
+    kind, url = classify_link(text)
+    return url if kind in ("account", "short") else ""
 
 
 def format_cookie_text(value) -> str:
@@ -577,14 +616,27 @@ class ClickCore:
     # ---------- 账号作品 ----------
 
     async def job_account_link(self, text: str) -> bool:
-        url = parse_links_text(text)
-        if not url:
+        kind, url = classify_link(text)
+        if kind == "empty":
             self.log("先把账号主页链接粘贴进来，再点开始。")
+            return False
+        if kind == "video":
+            self.log(
+                "这是作品链接，不是主页链接。"
+                "把主播主页链接粘贴进来再点开始。"
+            )
+            return False
+        if kind == "unknown":
+            self.log("没认出这是账号主页链接，检查一下链接再试。")
             return False
         links = await self.engine.links_tiktok.run(url, "user")
         if not links:
-            # 链接认不出是账号主页：不自动保存，免得污染列表
-            self.log("没认出这是账号主页链接，检查一下链接再试。")
+            # 链接格式没问题，是联网解析没拿到账号：多半是
+            # 网络/代理/Cookie 的问题，别让用户去改链接
+            self.log(
+                "链接认出来了，但没解析到这个账号。"
+                "检查一下代理开没开、Cookie 还能不能用，再试一次。"
+            )
             return False
         # 认出是账号主页就自动存进保存账号列表，再开始下载；
         # 下载失败也保留，之后能在保存页一键重试或删掉。
@@ -666,9 +718,16 @@ class ClickCore:
             self._emit("saved_accounts", self.list_saved_accounts())
             name = str(entry.get("mark") or "").strip()
             self.log(f"「{name or url}」原来是停用状态，已启用并开始下载。")
-        sec_user_id = await self.engine.check_sec_user_id(url, True)
+        kind, clean_url = classify_link(url)
+        if kind not in ("account", "short"):
+            self.log("这个保存账号存的不是主页链接，删掉重新保存一次。")
+            return False
+        sec_user_id = await self.engine.check_sec_user_id(clean_url, True)
         if not sec_user_id:
-            self.log("没认出这个保存账号的主页链接，可能链接已经失效。")
+            self.log(
+                "没解析到这个保存账号。检查一下代理开没开、"
+                "Cookie 还能不能用，再试一次。"
+            )
             return False
         await self.engine.deal_account_detail(
             1,
@@ -734,23 +793,32 @@ class ClickCore:
             self.engine.accounts_tiktok = synced
 
     async def job_save_account(self, text: str, mark: str = "") -> bool:
-        if not extract_account_url(text):
+        kind, url = classify_link(text)
+        if kind == "video":
+            message = (
+                "这是作品链接，不是主页链接，没有保存。"
+                "把主播主页链接粘贴进来再点「保存账号」。"
+            )
+            self.log(message)
+            self.feedback("saved", message)
+            return False
+        if kind not in ("account", "short"):
             message = "没认出链接。把主播主页链接粘贴进来，再点「保存账号」。"
             self.log(message)
             self.feedback("saved", message)
             return False
-        # 跟下载时一样先认清是不是账号主页：作品/合集链接
-        # 不能存进账号列表，短链也统一成主页链接免得重复存
-        links = await self.engine.links_tiktok.run(
-            parse_links_text(text), "user"
-        )
+        # 跟下载时一样先认清是不是账号主页：作品链接不能存
+        # 进账号列表，短链也统一成主页链接免得重复存
+        links = await self.engine.links_tiktok.run(url, "user")
         if not links:
-            message = "没认出这是账号主页链接，没有保存。检查一下链接再试。"
+            message = (
+                "链接认出来了，但没解析到这个账号，没有保存。"
+                "检查一下代理开没开、Cookie 还能不能用，再试一次。"
+            )
             self.log(message)
             self.feedback("saved", message)
             return False
         sec_user_id = str(links[0]).strip()
-        url = extract_account_url(text)
         nickname, unique_id = await self._fetch_user_info(sec_user_id)
         if unique_id:
             url = f"https://www.tiktok.com/@{unique_id}"
@@ -763,9 +831,16 @@ class ClickCore:
         """粘贴主页链接下载时自动保存这些主播。
 
         存 @主页链接，同一个主播去重成一份。备注昵称下载完
-        再补，不拖慢开始。短链认不出 @ 时先存短链本身。
+        再补，不拖慢开始。短链先用解析到的账号换成 @主页
+        链接再存，换不到才存短链本身。
         """
-        url = extract_account_url(text)
+        kind, url = classify_link(text)
+        if kind == "short" and links:
+            _nickname, unique_id = await self._fetch_user_info(
+                str(links[0]).strip()
+            )
+            if unique_id:
+                url = f"https://www.tiktok.com/@{unique_id}"
         if url:
             await self._store_saved_account(url, auto=True)
 
@@ -1132,7 +1207,7 @@ _BORDER = "#D4D4D4"
 _FONT = ("Microsoft YaHei UI", 11)
 _FONT_SMALL = ("Microsoft YaHei UI", 10)
 
-_LINK_HINT = "把 TikTok 主页链接粘贴到这里（如 https://www.tiktok.com/@账号名），点开始下载并自动保存这个主播"
+_LINK_HINT = "把 TikTok 主页链接粘贴到这里（手机分享链接、整段分享文字也行），点开始下载"
 
 _RULE_GROUPS = (
     (
@@ -1344,7 +1419,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="TikTok下载器点击版 v1.0.0", style="Title.TLabel").pack(
+    ttk.Label(header, text="TikTok下载器点击版 v1.0.1", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")

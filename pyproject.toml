@@ -1,6 +1,6 @@
 [project]
 name = "TikTokDownloaderClick"
-version = "1.0.0"
+version = "1.0.1"
 description = "TikTok 账号作品批量下载（点击版）"
 authors = [
     { name = "JoeanAmier", email = "yonglelolu@foxmail.com" },

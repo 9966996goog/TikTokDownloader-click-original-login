@@ -13,7 +13,12 @@ __all__ = ["Requester"]
 
 
 class Requester:
-    URL = compile(r"(https?://[^\s\"<>\\^`{|}，。；！？、【】《》]+)")
+    # 带 https 的链接照旧；没写 https 的 tiktok.com/@账号名、
+    # vm/vt 短链也认，请求前补上 https://
+    URL = compile(
+        r"(https?://[^\s\"<>\\^`{|}，。；！？、【】《》]+"
+        r"|(?:www\.|m\.|vm\.|vt\.)?tiktok\.com/[^\s\"<>\\^`{|}，。；！？、【】《》]+)"
+    )
 
     def __init__(
         self,
@@ -42,12 +47,11 @@ class Requester:
             # 等待只放在两个请求之间，最后一个请求后不再白等
             if index:
                 await wait()
+            u = i.group()
+            if not u.lower().startswith(("http://", "https://")):
+                u = f"https://{u}"
             result.append(
-                await self.request_url(
-                    u := i.group(),
-                    proxy=proxy,
-                )
-                or u
+                await self.request_url(u, proxy=proxy) or u
             )
         return " ".join(i for i in result if i)
 
