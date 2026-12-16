@@ -167,6 +167,14 @@ class TikTok:
         # 多查一次既拖慢开始（还要等数据接口间隔），查不到还会
         # 报一句跟下载无关的失败。只有作品数据里认不出主播时，
         # 才在 _batch_process_detail 里兜底查一次。
+        # 新账号开始前刷新内存集合：下载记录重新读一次、
+        # 已有文件集合清掉重扫，避免用户刚删了文件/记录
+        # 程序还按旧集合跳过
+        recorder = getattr(self.downloader, "recorder", None)
+        if recorder is not None and hasattr(recorder, "preload"):
+            await recorder.preload(force=True)
+        if hasattr(self.downloader, "refresh_existing"):
+            self.downloader.refresh_existing()
         account = AccountTikTok(
             self.parameter,
             cookie,

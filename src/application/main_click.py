@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok 点击版界面 v1.0.3：只做 TikTok。
+"""TikTok 点击版界面 v1.0.4：只做 TikTok。
 
 只批量下载账号作品：粘贴 TikTok 主页链接点开始直接下，边找
 边下、4 条同时下、下过的自动跳过、失败重试、停止真停。登录
@@ -37,7 +37,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "v1.0.3"
+BUILD_LABEL = "v1.0.4"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -498,7 +498,10 @@ class ClickCore:
         API._web_progress_hook = self._on_progress
 
     def _on_progress(self, text, count, page) -> None:
-        self.log(f"正在获取{text}数据（已获取 {count} 条，第 {page} 页）")
+        # 翻页进度别每页刷一行：第一页报一次，之后每 5 页
+        # 报一次，日志不刷屏也能看出在干活
+        if page == 1 or page % 5 == 0:
+            self.log(f"正在获取{text}数据（已获取 {count} 条，第 {page} 页）")
 
     async def _refresh_engine(self) -> None:
         """配置变更后与原版一致：重读配置并重建引擎，立即生效。"""
@@ -1449,7 +1452,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="TikTok下载器点击版 v1.0.3", style="Title.TLabel").pack(
+    ttk.Label(header, text="TikTok下载器点击版 v1.0.4", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")

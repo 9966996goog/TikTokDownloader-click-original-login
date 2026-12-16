@@ -577,7 +577,7 @@ def test_no_disclaimer_and_dark_mode(monkeypatch, tmp_path):
     main_click.save_dark_mode(False, path)
     assert main_click.load_dark_mode(path) is False
     assert main_click.window_size(1920, 1080) == (820, 680)
-    assert main_click.BUILD_LABEL == "v1.0.3"
+    assert main_click.BUILD_LABEL == "v1.0.4"
 
 
 def test_streaming_first_page_downloads_before_fetch_done(monkeypatch):

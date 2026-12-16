@@ -111,6 +111,13 @@ class Downloader:
         # (作品ID, 文件名)，供整批结束时汇总说明
         self.missing_404_files: set = set()
         self.suppressed_missing_files: set = set()
+        # 已有文件内存集合：处理账号前把下载文件夹一次扫进
+        # 内存，之后判断文件是否存在只查集合，不再每个作品
+        # 都扫一遍有几百个文件的文件夹
+        self._existing_paths: set = set()
+        self._existing_stems: set = set()
+        self._folder_children: dict = {}
+        self._scanned_roots: set = set()
         self.dynamic_cover: bool = params.dynamic_cover
         self.static_cover: bool = params.static_cover
         # self.cookie = params.cookie
@@ -376,6 +383,11 @@ class Downloader:
     async def batch_processing(
         self, data: list[dict], root: Path, report: bool = True, **kwargs
     ):
+        # 跳过判断走内存：下载记录和已有文件都只读一次
+        recorder = getattr(self, "recorder", None)
+        if recorder is not None and hasattr(recorder, "preload"):
+            await recorder.preload()
+        self.prepare_existing(root)
         count = self.new_count()
         tasks = []
         used_names = {}
@@ -513,11 +525,7 @@ class Downloader:
                 if recorded_now and self.file_exists_any_suffix(
                     actual_root.with_name(f"{name}_{seq}.mp3")
                 ):
-                    self.log.info(
-                        _("【{type}】{name} 已有下载记录，跳过背景音乐").format(
-                            type=_("音乐"), name=name
-                        )
-                    )
+                    pass
                 else:
                     self.download_music(
                         **params,
@@ -526,11 +534,7 @@ class Downloader:
                         seq=seq,
                     )
             elif recorded_now:
-                self.log.info(
-                    _("【{type}】{name} 已有下载记录，跳过背景音乐").format(
-                        type=_("音乐"), name=name
-                    )
-                )
+                pass
             else:
                 self.download_music(
                     **params,
@@ -589,6 +593,8 @@ class Downloader:
             by_work.setdefault(t[4], []).append(t[2])
         for work_id, paths in by_work.items():
             if all(self.file_exists_any_suffix(i) for i in paths):
+                for i in paths:
+                    self._note_existing(i)
                 author_uid, author_name = (work_authors or {}).get(
                     work_id, ("", "")
                 )
@@ -739,6 +745,12 @@ class Downloader:
             if owner is not None:
                 return owner != data["id"]
             folder = root.joinpath(candidate)
+            children = self._folder_children.get(str(folder))
+            if children is not None:
+                return any(
+                    child_name.startswith(name) is False
+                    for child_name in children
+                )
             if folder.is_dir():
                 return any(
                     entry.is_file() and not entry.name.startswith(name)
@@ -764,19 +776,74 @@ class Downloader:
     async def is_downloaded(self, id_: str) -> bool:
         return await self.recorder.has_id(id_)
 
-    @staticmethod
-    def is_exists(path: Path) -> bool:
+    def prepare_existing(self, root: Path) -> None:
+        """把下载文件夹已有文件一次扫进内存集合。
+
+        同一个文件夹只扫一次（分页边找边下时每页都走这里，
+        后面的页直接用集合）；新账号开始前由调用方
+        refresh_existing() 清掉，下次重新扫。
+        """
+        if not hasattr(self, "_scanned_roots"):
+            self.refresh_existing()
+        root = Path(root)
+        key = str(root)
+        if key in self._scanned_roots:
+            return
+        self._scanned_roots.add(key)
+        if not root.is_dir():
+            return
+        for entry in root.rglob("*"):
+            if entry.is_file():
+                self._note_existing(entry)
+
+    def refresh_existing(self) -> None:
+        self._existing_paths = set()
+        self._existing_stems = set()
+        self._folder_children = {}
+        self._scanned_roots = set()
+
+    def _note_existing(self, path: Path) -> None:
+        if not hasattr(self, "_existing_paths"):
+            self.refresh_existing()
+        path = Path(path)
+        self._existing_paths.add(str(path))
+        self._existing_stems.add((str(path.parent), path.stem))
+        self._folder_children.setdefault(str(path.parent), set()).add(
+            path.name
+        )
+
+    def _under_scanned_root(self, path: Path) -> bool:
+        text = str(path)
+        return any(
+            text == root or text.startswith(root.rstrip("/\\") + "/")
+            or text.startswith(root.rstrip("/\\") + "\\")
+            for root in self._scanned_roots
+        )
+
+    def is_exists(self, path: Path) -> bool:
+        if not hasattr(self, "_existing_paths"):
+            self.refresh_existing()
+        if str(path) in self._existing_paths:
+            return True
+        if self._under_scanned_root(path):
+            return False
         return path.exists()
 
-    @staticmethod
-    def file_exists_any_suffix(path: Path) -> bool:
+    def file_exists_any_suffix(self, path: Path) -> bool:
         """同名文件是否存在（不看后缀）
 
         文件真正保存时，后缀以服务器返回的类型为准（request_file
         里用 actual.with_suffix(真实后缀)），可能和计划的后缀不同
         （例如背景音乐计划 .mp3、实际存成 .m4a）。只按计划路径查
         在否，会把已下载成功的文件误判为缺失。
+        查内存集合，不再每个文件都 glob 扫一遍文件夹。
         """
+        if not hasattr(self, "_existing_stems"):
+            self.refresh_existing()
+        if (str(path.parent), path.stem) in self._existing_stems:
+            return True
+        if self._under_scanned_root(path):
+            return False
         if path.exists():
             return True
         try:
@@ -815,12 +882,6 @@ class Downloader:
         ):
             p = actual_root.with_name(f"{name}_{index}.{suffix}")
             if self.is_exists(p):
-                self.log.info(
-                    _("【{type}】{name}_{index} 文件已存在，跳过下载").format(
-                        type=type_, name=name, index=index
-                    )
-                )
-                self.log.info(f"文件路径: {p.resolve()}", False)
                 continue
             missing += 1
             added += 1
@@ -837,11 +898,6 @@ class Downloader:
         if recorded and not missing:
             # 有下载记录且文件齐全：整个作品跳过
             skipped.add(id_)
-            self.log.info(
-                _("【{type}】{name} 存在下载记录，跳过下载").format(
-                    type=type_, name=name
-                )
-            )
         elif recorded and missing:
             # 有下载记录但文件不全：多半是上次下载中途退出留下的
             # 不可信记录。删掉它，只补下缺失的文件；全部补齐后
@@ -878,12 +934,6 @@ class Downloader:
             f"{name}_1.{suffix}",
         )
         if self.is_exists(p):
-            self.log.info(
-                _("【{type}】{name} 存在下载记录或文件已存在，跳过下载").format(
-                    type=type_, name=name
-                )
-            )
-            self.log.info(f"文件路径: {p.resolve()}", False)
             skipped.add(id_)
             return
         if await self.is_downloaded(id_):
@@ -1235,8 +1285,8 @@ class Downloader:
             # self.delete_file(cache)
             return False
         self.save_file(cache, actual)
+        self._note_existing(actual)
         self.log.info(_("{show} 文件下载成功").format(show=show))
-        self.log.info(f"文件路径 {actual.resolve()}", False)
         # 注意：这里不再写入下载记录。以前单个文件下成功就把整个
         # 作品记为已下载，多文件作品只下好第一个文件、程序中途
         # 退出时，剩余文件会被误判为已下载而永远跳过。现在改由

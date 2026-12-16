@@ -1542,9 +1542,9 @@ class Extractor:
         return cls.safe_extract(data, "mix_info.mix_id")
 
     def __extract_item_records(self, data: list[dict]) -> None:
-        # 记录提取成功的条目
-        for i in data:
-            self.log.info(f"{i['type']} {i['id']} 数据提取成功", False)
+        # 以前逐条写日志文件，425 个作品就是 425 次同步写盘，
+        # 是更新时卡顿的来源之一；汇总数最后统一报，这里不记
+        pass
 
     @classmethod
     def extract_mix_collect_info(cls, data: list[dict]) -> list[dict]:

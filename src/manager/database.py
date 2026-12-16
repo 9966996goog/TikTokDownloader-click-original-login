@@ -123,6 +123,11 @@ class Database:
         await self.cursor.execute("SELECT ID FROM download_data WHERE ID=?", (id_,))
         return bool(await self.cursor.fetchone())
 
+    async def all_download_ids(self) -> set:
+        """一次性读出全部已下载作品 ID，供内存集合快速判断跳过。"""
+        await self.cursor.execute("SELECT ID FROM download_data")
+        return {str(row["ID"]) for row in await self.cursor.fetchall()}
+
     async def write_download_data(
         self,
         id_: str,

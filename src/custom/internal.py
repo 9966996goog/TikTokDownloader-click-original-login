@@ -9,7 +9,7 @@ VERSION_MAJOR = 5
 VERSION_MINOR = 8
 VERSION_BETA = False
 __VERSION__ = f"{VERSION_MAJOR}.{VERSION_MINOR}.{'beta' if VERSION_BETA else 'stable'}"
-PROJECT_NAME = "TikTok下载器点击版 v1.0.3"
+PROJECT_NAME = "TikTok下载器点击版 v1.0.4"
 
 REPOSITORY = "https://github.com/JoeanAmier/TikTokDownloader"
 LICENCE = "GNU General Public License v3.0"

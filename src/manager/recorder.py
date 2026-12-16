@@ -122,11 +122,24 @@ class DownloadRecorder:
         self.switch = switch
         self.console = console
         self.database = database
+        # 已下载 ID 的内存集合：开始处理账号时一次性读入，
+        # 之后每个作品查集合，不再逐个查数据库（425 个作品
+        # 逐个查库是更新时卡顿的来源之一）
+        self._ids_cache = None
+
+    async def preload(self, force: bool = False) -> None:
+        if not self.switch:
+            self._ids_cache = set()
+            return
+        if force or self._ids_cache is None:
+            self._ids_cache = await self.database.all_download_ids()
 
     async def has_id(self, id_: str) -> bool:
-        return (
-            await self.database.has_download_data(id_) if self.switch and id_ else False
-        )
+        if not (self.switch and id_):
+            return False
+        if self._ids_cache is not None:
+            return str(id_) in self._ids_cache
+        return await self.database.has_download_data(id_)
 
     async def update_id(
         self,
@@ -139,6 +152,8 @@ class DownloadRecorder:
             await self.database.write_download_data(
                 id_, author_uid, author_name, source
             )
+            if self._ids_cache is not None:
+                self._ids_cache.add(str(id_))
 
     async def list_authors(self) -> list:
         return await self.database.list_download_authors()
@@ -147,9 +162,11 @@ class DownloadRecorder:
         self, author_uid: str | list | tuple, source: str = None
     ) -> int:
         if self.switch and author_uid:
-            return await self.database.delete_download_data_by_author(
+            deleted = await self.database.delete_download_data_by_author(
                 author_uid, source
             )
+            self._ids_cache = None
+            return deleted
         return 0
 
     async def missing_file_state(self, id_: str, file_name: str):
@@ -173,13 +190,18 @@ class DownloadRecorder:
     async def delete_id(self, id_: str) -> None:
         if self.switch and id_:
             await self.database.delete_download_data(id_)
+            if self._ids_cache is not None:
+                self._ids_cache.discard(str(id_))
 
     async def delete_ids(self, ids: str) -> None:
         if ids.upper() == "ALL":
             await self.database.delete_all_download_data()
+            self._ids_cache = set()
         else:
             ids = self.__extract_ids(ids)
             await self.database.delete_download_data(ids, clear_missing=True)
+            if self._ids_cache is not None:
+                self._ids_cache.difference_update(str(i) for i in ids)
 
     def __extract_ids(self, ids: str) -> list[str]:
         ids = ids.split()

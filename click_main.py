@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TikTok下载器点击版 v1.0.3 入口：双击打开窗口，鼠标操作。
+"""TikTok下载器点击版 v1.0.4 入口：双击打开窗口，鼠标操作。
 
 只批量下载 TikTok 账号作品，登录用原版粘贴 Cookie 方式；
 文件用自己一个桌面「TikTok下载器点击版」文件夹，
@@ -62,7 +62,7 @@ def _report_crash(error: BaseException) -> None:
         ctypes.windll.user32.MessageBoxW(
             None,
             "程序出错了，原因写在 exe 旁边的「TikTok下载器-出错日志.txt」里。",
-            "TikTok下载器点击版 v1.0.3",
+            "TikTok下载器点击版 v1.0.4",
             0x10,
         )
     except Exception:
